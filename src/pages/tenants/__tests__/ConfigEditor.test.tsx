@@ -181,18 +181,19 @@ beforeEach(() => {
 	});
 });
 
+function Harness({ role, children }: { role: Role; children: ReactNode }) {
+	const [auth] = useState({ subject: "carol", role, tenantId: TENANT_ID });
+	const ctx: AuthContextValue = { auth, setAuth: () => {} };
+	return <AuthContext value={ctx}>{children}</AuthContext>;
+}
+
 /** Render the editor with a controllable role. */
 function renderEditor(role: Role = "admin") {
 	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	function Harness({ children }: { children: ReactNode }) {
-		const [auth] = useState({ subject: "carol", role, tenantId: TENANT_ID });
-		const ctx: AuthContextValue = { auth, setAuth: () => {} };
-		return <AuthContext value={ctx}>{children}</AuthContext>;
-	}
 	return render(
 		<QueryClientProvider client={qc}>
 			<ToastProvider>
-				<Harness>
+				<Harness role={role}>
 					<ConfigEditor tenantId={TENANT_ID} />
 				</Harness>
 			</ToastProvider>

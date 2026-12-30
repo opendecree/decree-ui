@@ -118,17 +118,18 @@ beforeEach(() => {
 	mockClient.GET.mockReset();
 });
 
+function Harness({ role, children }: { role: Role; children: ReactNode }) {
+	const [auth] = useState({ subject: "carol", role, tenantId: TENANT_ID });
+	const ctx: AuthContextValue = { auth, setAuth: () => {} };
+	return <AuthContext value={ctx}>{children}</AuthContext>;
+}
+
 function renderHistory(role: Role = "admin") {
 	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	function Harness({ children }: { children: ReactNode }) {
-		const [auth] = useState({ subject: "carol", role, tenantId: TENANT_ID });
-		const ctx: AuthContextValue = { auth, setAuth: () => {} };
-		return <AuthContext value={ctx}>{children}</AuthContext>;
-	}
 	return render(
 		<QueryClientProvider client={qc}>
 			<ToastProvider>
-				<Harness>
+				<Harness role={role}>
 					<MemoryRouter initialEntries={[`/tenants/${TENANT_ID}/history`]}>
 						<Routes>
 							<Route path="/tenants/:id/history" element={<TenantHistory />} />
