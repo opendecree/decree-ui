@@ -120,17 +120,18 @@ beforeEach(() => {
 	mockClient.GET.mockReset();
 });
 
+function Harness({ role, children }: { role: Role; children: ReactNode }) {
+	const [auth] = useState({ subject: "root", role, tenantId: "" });
+	const ctx: AuthContextValue = { auth, setAuth: () => {} };
+	return <AuthContext value={ctx}>{children}</AuthContext>;
+}
+
 function renderAuthor(role: Role = "superadmin") {
 	const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	function Harness({ children }: { children: ReactNode }) {
-		const [auth] = useState({ subject: "root", role, tenantId: "" });
-		const ctx: AuthContextValue = { auth, setAuth: () => {} };
-		return <AuthContext value={ctx}>{children}</AuthContext>;
-	}
 	return render(
 		<QueryClientProvider client={qc}>
 			<ToastProvider>
-				<Harness>
+				<Harness role={role}>
 					<MemoryRouter initialEntries={[`/schemas/${SCHEMA_ID}/author`]}>
 						<Routes>
 							<Route path="/schemas/:id/author" element={<SchemaAuthor />} />
