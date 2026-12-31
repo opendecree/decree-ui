@@ -11,7 +11,7 @@ export function Home() {
 	const { data: version } = useQuery({
 		queryKey: ["server-version"],
 		queryFn: async () => {
-			const { data } = await client.GET("/v1/version");
+			const { data } = await client.GET("/v1/server/info");
 			return data;
 		},
 	});

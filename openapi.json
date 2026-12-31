@@ -1,8 +1,13 @@
 {
   "swagger": "2.0",
   "info": {
-    "title": "centralconfig/v1/types.proto",
-    "version": "version not set"
+    "title": "OpenDecree API",
+    "version": "0.4.0-alpha",
+    "description": "Schema-driven business configuration management for multi-tenant services.\n\n**Alpha** \u2014 APIs and behavior may change without notice between versions.",
+    "license": {
+      "name": "Apache 2.0",
+      "url": "https://www.apache.org/licenses/LICENSE-2.0"
+    }
   },
   "tags": [
     {
@@ -15,7 +20,7 @@
       "name": "SchemaService"
     },
     {
-      "name": "VersionService"
+      "name": "ServerService"
     }
   ],
   "consumes": [
@@ -27,7 +32,7 @@
   "paths": {
     "/v1/audit/logs": {
       "get": {
-        "summary": "QueryWriteLog searches the audit log for config change events.\nAll filter parameters are optional — omit a filter to match all values.",
+        "summary": "QueryWriteLog searches the audit log for config change events.\nAll filter parameters are optional \u2014 omit a filter to match all values.",
         "operationId": "AuditService_QueryWriteLog",
         "responses": {
           "200": {
@@ -92,6 +97,38 @@
           {
             "name": "pageToken",
             "description": "Pagination token from a previous QueryWriteLogResponse.",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "tags": [
+          "AuditService"
+        ]
+      }
+    },
+    "/v1/audit/verify": {
+      "get": {
+        "summary": "VerifyChain walks a tenant's audit chain and reports any tampered entries.\nAn empty tenant_id verifies the global (schema-level) chain.",
+        "operationId": "AuditService_VerifyChain",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1VerifyChainResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "tenantId",
+            "description": "Tenant ID (UUID) whose chain to verify. Empty verifies the global (schema-level) chain.",
             "in": "query",
             "required": false,
             "type": "string"
@@ -354,6 +391,13 @@
             "required": false,
             "type": "integer",
             "format": "int32"
+          },
+          {
+            "name": "specVersion",
+            "description": "Schema-format spec version to emit (e.g. \"v1\"). When omitted, defaults\nto the highest version the server supports. The server returns\nInvalidArgument if the requested version is not registered.",
+            "in": "query",
+            "required": false,
+            "type": "string"
           }
         ],
         "tags": [
@@ -398,6 +442,29 @@
         ],
         "tags": [
           "SchemaService"
+        ]
+      }
+    },
+    "/v1/server/info": {
+      "get": {
+        "summary": "GetServerInfo returns the server's version, commit hash, and enabled features.",
+        "operationId": "ServerService_GetServerInfo",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1GetServerInfoResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "tags": [
+          "ServerService"
         ]
       }
     },
@@ -659,6 +726,13 @@
             "required": false,
             "type": "integer",
             "format": "int32"
+          },
+          {
+            "name": "specVersion",
+            "description": "Config-format spec version to emit (e.g. \"v1\"). When omitted, defaults\nto the highest version the server supports. The server returns\nInvalidArgument if the requested version is not registered.",
+            "in": "query",
+            "required": false,
+            "type": "string"
           }
         ],
         "tags": [
@@ -887,7 +961,8 @@
     },
     "/v1/tenants/{tenantId}/config:subscribe": {
       "get": {
-        "summary": "Subscribe opens a server-streaming connection that pushes ConfigChange events\nwhenever the tenant's configuration is modified. The stream remains open until\nthe client disconnects or the server shuts down.",
+        "summary": "Subscribe opens a server-streaming connection that pushes ConfigChange events\nwhenever the tenant's configuration is modified.",
+        "description": "Stream lifetime:\n  - Client disconnect: stream ends immediately.\n  - Server closes with OK status: the server-side pub/sub backend restarted\n    (e.g. Redis reconnect). Clients MUST reconnect with exponential backoff;\n    an OK close does NOT indicate the subscription is permanently gone.\n  - Server closes with error status: treat as a transient failure and reconnect\n    with backoff.\n\nUse the configwatcher package for a high-level client that handles reconnection\nautomatically.",
         "operationId": "ConfigService_Subscribe",
         "responses": {
           "200": {
@@ -922,7 +997,7 @@
           },
           {
             "name": "fieldPaths",
-            "description": "Field paths to filter on. If empty, receives changes for all fields.\nChanges to fields not in this list are silently dropped.",
+            "description": "Field paths to filter on. If empty, receives changes for all fields.\nChanges to fields not in this list are silently dropped. Maximum 1 000\nentries (configurable via CONFIG_MAX_LIST_LEN). Exceeds returns\nInvalidArgument.",
             "in": "query",
             "required": false,
             "type": "array",
@@ -930,6 +1005,14 @@
               "type": "string"
             },
             "collectionFormat": "multi"
+          },
+          {
+            "name": "startVersion",
+            "description": "Resume the stream from this config version (inclusive). When set, the\nserver replays all changes at versions >= start_version before streaming\nlive events. Use snapshot_version + 1 to close the gap between a\nGetConfig snapshot and the live subscription.",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "format": "int32"
           }
         ],
         "tags": [
@@ -961,6 +1044,21 @@
             "description": "Tenant ID (UUID).",
             "in": "path",
             "required": true,
+            "type": "string"
+          },
+          {
+            "name": "pageSize",
+            "description": "Maximum number of locks to return. Defaults to 50, max 200.",
+            "in": "query",
+            "required": false,
+            "type": "integer",
+            "format": "int32"
+          },
+          {
+            "name": "pageToken",
+            "description": "Pagination token from a previous ListFieldLocksResponse.",
+            "in": "query",
+            "required": false,
             "type": "string"
           }
         ],
@@ -1074,7 +1172,7 @@
           },
           {
             "name": "since",
-            "description": "Fields not read since this time are considered unused.\nRequired — there is no \"all time\" default to avoid expensive full scans.",
+            "description": "Fields not read since this time are considered unused.\nRequired \u2014 there is no \"all time\" default to avoid expensive full scans.",
             "in": "query",
             "required": false,
             "type": "string",
@@ -1236,6 +1334,54 @@
         ]
       }
     },
+    "/v1/tenants/{tenantId}/versions/{fromVersion}/diff/{toVersion}": {
+      "get": {
+        "summary": "DiffVersions compares the full resolved config at two versions and returns\nthe fields that differ. Unchanged fields are omitted. Results are sorted by\nfield path for deterministic output.",
+        "operationId": "ConfigService_DiffVersions",
+        "responses": {
+          "200": {
+            "description": "A successful response.",
+            "schema": {
+              "$ref": "#/definitions/v1DiffVersionsResponse"
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "schema": {
+              "$ref": "#/definitions/rpcStatus"
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "tenantId",
+            "description": "Tenant ID (UUID).",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "fromVersion",
+            "description": "The base version to diff from.",
+            "in": "path",
+            "required": true,
+            "type": "integer",
+            "format": "int32"
+          },
+          {
+            "name": "toVersion",
+            "description": "The target version to diff to.",
+            "in": "path",
+            "required": true,
+            "type": "integer",
+            "format": "int32"
+          }
+        ],
+        "tags": [
+          "ConfigService"
+        ]
+      }
+    },
     "/v1/tenants/{tenantId}/versions/{version}": {
       "get": {
         "summary": "GetVersion retrieves metadata for a specific config version.",
@@ -1278,7 +1424,7 @@
     },
     "/v1/tenants/{tenantId}/versions/{version}:rollback": {
       "post": {
-        "summary": "RollbackToVersion creates a new version with the same values as the target version.\nThis does not delete intermediate versions — it creates a new version that\ncopies the target's values.",
+        "summary": "RollbackToVersion creates a new version with the same values as the target version.\nThis does not delete intermediate versions \u2014 it creates a new version that\ncopies the target's values.",
         "operationId": "ConfigService_RollbackToVersion",
         "responses": {
           "200": {
@@ -1322,29 +1468,6 @@
           "ConfigService"
         ]
       }
-    },
-    "/v1/version": {
-      "get": {
-        "summary": "GetServerVersion returns the server's build version and commit hash.",
-        "operationId": "VersionService_GetServerVersion",
-        "responses": {
-          "200": {
-            "description": "A successful response.",
-            "schema": {
-              "$ref": "#/definitions/v1GetServerVersionResponse"
-            }
-          },
-          "default": {
-            "description": "An unexpected error response.",
-            "schema": {
-              "$ref": "#/definitions/rpcStatus"
-            }
-          }
-        },
-        "tags": [
-          "VersionService"
-        ]
-      }
     }
   },
   "definitions": {
@@ -1356,7 +1479,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Dot-separated field paths to retrieve."
+          "description": "Dot-separated field paths to retrieve. Maximum 1 000 entries (configurable\nvia CONFIG_MAX_LIST_LEN). Exceeds returns InvalidArgument."
         },
         "version": {
           "type": "integer",
@@ -1405,6 +1528,10 @@
         "valueDescription": {
           "type": "string",
           "description": "Value-level description explaining what this specific value means.\nRetrievable via include_description in read requests."
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "description": "Idempotency key for safe retries. When set, the server deduplicates\nwrites with the same key within a 24-hour window. Use the SDK's\nWithIdempotencyKey option to set this field and enable retry."
         }
       }
     },
@@ -1417,11 +1544,15 @@
             "type": "object",
             "$ref": "#/definitions/v1FieldUpdate"
           },
-          "description": "Field updates to apply. All updates are applied atomically in a single\nconfig version. If any update fails validation (checksum, field lock),\nno changes are committed."
+          "description": "Field updates to apply. All updates are applied atomically in a single\nconfig version. If any update fails validation (checksum, field lock),\nno changes are committed. Maximum 1 000 entries (configurable via\nCONFIG_MAX_LIST_LEN). Exceeds returns InvalidArgument."
         },
         "description": {
           "type": "string",
           "description": "Version-level description explaining why these changes were made."
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "description": "Idempotency key for safe retries. When set, the server deduplicates\nwrites with the same key within a 24-hour window. Use the SDK's\nWithIdempotencyKey option to set this field and enable retry."
         }
       }
     },
@@ -1471,7 +1602,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Dot-separated paths of fields to remove from the new version."
+          "description": "Dot-separated paths of fields to remove from the new version. Maximum\n1 000 entries (configurable via SCHEMA_MAX_REMOVE_FIELDS). Exceeds\nreturns InvalidArgument."
         }
       }
     },
@@ -1517,6 +1648,28 @@
         }
       }
     },
+    "v1AuditChainBreak": {
+      "type": "object",
+      "properties": {
+        "entryId": {
+          "type": "string",
+          "description": "ID of the entry where the break was detected."
+        },
+        "position": {
+          "type": "integer",
+          "format": "int32",
+          "description": "0-based position in the ordered chain."
+        },
+        "got": {
+          "type": "string",
+          "description": "The entry_hash stored in the database."
+        },
+        "want": {
+          "type": "string",
+          "description": "The entry_hash we recomputed from the entry's fields."
+        }
+      }
+    },
     "v1AuditEntry": {
       "type": "object",
       "properties": {
@@ -1557,9 +1710,44 @@
           "type": "string",
           "format": "date-time",
           "description": "When the audit entry was created."
+        },
+        "objectKind": {
+          "type": "string",
+          "description": "The kind of object affected (\"field\", \"schema\", \"tenant\", or \"lock\")."
+        },
+        "entryHash": {
+          "type": "string",
+          "description": "SHA-256 hash of this entry's immutable fields, chained to previous_hash."
+        },
+        "previousHash": {
+          "type": "string",
+          "description": "entry_hash of the previous entry in this tenant's chain (\"\" for the first)."
+        },
+        "chainEpoch": {
+          "type": "string",
+          "format": "uint64",
+          "description": "Hash scheme epoch. 0 = legacy (structural fields only).\n1+ = full payload included in the hash (field_path, old_value, new_value,\nconfig_version, metadata). Clients must use the same epoch when\nrecomputing entry_hash for verification."
+        },
+        "metadata": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Arbitrary key-value metadata attached to this audit entry.\nPopulated by the server when additional context was recorded (e.g. caller IP,\nrequest ID). Empty when no metadata was stored."
         }
       },
       "description": "AuditEntry represents a write event recorded in the audit log.\nEvery config mutation (SetField, SetFields, RollbackToVersion) creates\none or more audit entries atomically with the config change."
+    },
+    "v1ChangeType": {
+      "type": "string",
+      "enum": [
+        "CHANGE_TYPE_UNSPECIFIED",
+        "CHANGE_TYPE_ADDED",
+        "CHANGE_TYPE_REMOVED",
+        "CHANGE_TYPE_MODIFIED"
+      ],
+      "default": "CHANGE_TYPE_UNSPECIFIED",
+      "description": "ChangeType categorizes how a field changed between two config versions.\n\n - CHANGE_TYPE_UNSPECIFIED: Unspecified change type. Never emitted by the server.\n - CHANGE_TYPE_ADDED: The field is present in to_version but absent in from_version.\n - CHANGE_TYPE_REMOVED: The field is present in from_version but absent in to_version.\n - CHANGE_TYPE_MODIFIED: The field is present in both versions with a different value."
     },
     "v1Config": {
       "type": "object",
@@ -1672,7 +1860,7 @@
           "description": "When this version was created."
         }
       },
-      "description": "ConfigVersion represents a point-in-time snapshot of configuration changes.\nEach write operation (SetField, SetFields, RollbackToVersion) creates a new\nconfig version. Versions store only the changed fields (delta storage) — the\nfull config at any version is the union of all deltas up to that version."
+      "description": "ConfigVersion represents a point-in-time snapshot of configuration changes.\nEach write operation (SetField, SetFields, RollbackToVersion) creates a new\nconfig version. Versions store only the changed fields (delta storage) \u2014 the\nfull config at any version is the union of all deltas up to that version."
     },
     "v1CreateSchemaRequest": {
       "type": "object",
@@ -1736,6 +1924,36 @@
     "v1DeleteTenantResponse": {
       "type": "object"
     },
+    "v1DependentRequiredEntry": {
+      "type": "object",
+      "properties": {
+        "triggerField": {
+          "type": "string",
+          "description": "Field path whose presence triggers the requirement."
+        },
+        "dependentFields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Field paths that must be present when the trigger has a non-null value."
+        }
+      },
+      "description": "DependentRequiredEntry encodes one cross-field requirement: when the\ntrigger field has a non-null value, every dependent field path must also\nhave a non-null value. This is the proto wire form of JSON Schema 2020-12\ndependentRequired, which uses a `map<path, list<path>>` shape \u2014 proto\nmaps cannot hold repeated values directly, so we use a repeated list of\nentries."
+    },
+    "v1DiffVersionsResponse": {
+      "type": "object",
+      "properties": {
+        "diffs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1FieldDiff"
+          },
+          "description": "The fields that differ between from_version and to_version, sorted by\nfield path. Unchanged fields are omitted."
+        }
+      }
+    },
     "v1ExportConfigResponse": {
       "type": "object",
       "properties": {
@@ -1752,7 +1970,7 @@
         "yamlContent": {
           "type": "string",
           "format": "byte",
-          "description": "YAML-encoded schema (syntax v1). Includes schema name, description,\nversion, and all field definitions with OAS-style constraint naming.\nServer-generated fields (id, checksum, published, created_at) are excluded."
+          "description": "YAML-encoded schema (spec_version v1). Includes schema name, description,\nversion, and all field definitions with OAS-style constraint naming.\nServer-generated fields (id, checksum, published, created_at) are excluded."
         }
       }
     },
@@ -1776,12 +1994,12 @@
         "min": {
           "type": "number",
           "format": "double",
-          "description": "For integer/number/duration: minimum allowed value (inclusive, \u003e=)."
+          "description": "For integer/number/duration: minimum allowed value (inclusive, >=)."
         },
         "max": {
           "type": "number",
           "format": "double",
-          "description": "For integer/number/duration: maximum allowed value (inclusive, \u003c=)."
+          "description": "For integer/number/duration: maximum allowed value (inclusive, <=)."
         },
         "regex": {
           "type": "string",
@@ -1801,12 +2019,12 @@
         "exclusiveMin": {
           "type": "number",
           "format": "double",
-          "description": "For integer/number/duration: exclusive minimum (strict, \u003e)."
+          "description": "For integer/number/duration: exclusive minimum (strict, >)."
         },
         "exclusiveMax": {
           "type": "number",
           "format": "double",
-          "description": "For integer/number/duration: exclusive maximum (strict, \u003c)."
+          "description": "For integer/number/duration: exclusive maximum (strict, <)."
         },
         "minLength": {
           "type": "integer",
@@ -1817,9 +2035,38 @@
           "type": "integer",
           "format": "int32",
           "description": "For string: maximum allowed length."
+        },
+        "allowedSchemes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For url: allowed URI schemes (e.g. \"https\", \"http\").\nIf non-empty, schemes not in this list are rejected with InvalidArgument.\nDefaults to [\"http\", \"https\"] when empty."
         }
       },
-      "description": "FieldConstraints defines validation rules for a schema field.\nWhich constraints apply depends on the field's type — see FieldType docs."
+      "description": "FieldConstraints defines validation rules for a schema field.\nWhich constraints apply depends on the field's type \u2014 see FieldType docs."
+    },
+    "v1FieldDiff": {
+      "type": "object",
+      "properties": {
+        "fieldPath": {
+          "type": "string",
+          "description": "Dot-separated field path (e.g. \"payments.fee\")."
+        },
+        "changeType": {
+          "$ref": "#/definitions/v1ChangeType",
+          "description": "How the field changed."
+        },
+        "oldValue": {
+          "type": "string",
+          "description": "The value at from_version. Empty when change_type is CHANGE_TYPE_ADDED."
+        },
+        "newValue": {
+          "type": "string",
+          "description": "The value at to_version. Empty when change_type is CHANGE_TYPE_REMOVED."
+        }
+      },
+      "description": "FieldDiff describes a single field that differs between two config versions."
     },
     "v1FieldExample": {
       "type": "object",
@@ -1942,7 +2189,7 @@
         }
       }
     },
-    "v1GetServerVersionResponse": {
+    "v1GetServerInfoResponse": {
       "type": "object",
       "properties": {
         "version": {
@@ -1952,6 +2199,13 @@
         "commit": {
           "type": "string",
           "description": "Git commit hash."
+        },
+        "features": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "description": "Enabled server features. Keys are feature names, values indicate enabled state.\nKnown features: schema, config, audit, usage_tracking, jwt_auth, http_gateway."
         }
       }
     },
@@ -2014,7 +2268,7 @@
         "IMPORT_MODE_DEFAULTS"
       ],
       "default": "IMPORT_MODE_UNSPECIFIED",
-      "description": "ImportMode controls how imported values interact with existing config.\n\n - IMPORT_MODE_UNSPECIFIED: Unspecified defaults to merge behavior.\n - IMPORT_MODE_MERGE: Merge: update fields from YAML that differ, keep runtime overrides\nfor fields not in the YAML.\n - IMPORT_MODE_REPLACE: Replace: full replace — all fields from YAML are set, fields not in YAML\nare not carried forward. Runtime overrides are wiped.\n - IMPORT_MODE_DEFAULTS: Defaults: only set fields that have no value yet. Fields that already have\na value are skipped regardless of the YAML content."
+      "description": "ImportMode controls how imported values interact with existing config.\n\n - IMPORT_MODE_UNSPECIFIED: Unspecified defaults to merge behavior.\n - IMPORT_MODE_MERGE: Merge: update fields from YAML that differ, keep runtime overrides\nfor fields not in the YAML.\n - IMPORT_MODE_REPLACE: Replace: full replace \u2014 all fields from YAML are set, fields not in YAML\nare not carried forward. Runtime overrides are wiped.\n - IMPORT_MODE_DEFAULTS: Defaults: only set fields that have no value yet. Fields that already have\na value are skipped regardless of the YAML content."
     },
     "v1ImportSchemaRequest": {
       "type": "object",
@@ -2022,7 +2276,7 @@
         "yamlContent": {
           "type": "string",
           "format": "byte",
-          "description": "YAML-encoded schema (syntax v1). Must include `syntax`, `name`, and `fields`.\n\nImport uses full-replace semantics:\n- If no schema with this name exists: creates a new schema with version 1.\n- If a schema exists and fields differ from latest: creates the next version.\n- If a schema exists and fields are identical: returns AlreadyExists error.\n\nImported versions are created as drafts (unpublished) unless auto_publish is true.\nThe `version` field in the YAML is informational — the server assigns\nthe next version number automatically."
+          "description": "YAML-encoded schema (spec_version v1). Must include `spec_version`, `name`, and `fields`.\n\nImport uses full-replace semantics:\n- If no schema with this name exists: creates a new schema with version 1.\n- If a schema exists and fields differ from latest: creates the next version.\n- If a schema exists and fields are identical: returns AlreadyExists error.\n\nImported versions are created as drafts (unpublished) unless auto_publish is true.\nThe `version` field in the YAML is informational \u2014 the server assigns\nthe next version number automatically."
         },
         "autoPublish": {
           "type": "boolean",
@@ -2048,7 +2302,11 @@
             "type": "object",
             "$ref": "#/definitions/v1FieldLock"
           },
-          "description": "All active field locks for the tenant."
+          "description": "Active field locks for the tenant (up to page_size)."
+        },
+        "nextPageToken": {
+          "type": "string",
+          "description": "Token for the next page; empty when no more results."
         }
       }
     },
@@ -2149,7 +2407,7 @@
         },
         "name": {
           "type": "string",
-          "description": "Unique name for this schema. Must be a valid slug: lowercase alphanumeric\ncharacters and hyphens, 1-63 characters, matching [a-z0-9]([a-z0-9-]*[a-z0-9])?."
+          "description": "Machine identifier for this schema, used in API calls, URLs, and code.\nMust be a unique slug: lowercase alphanumeric and hyphens, 1-63 characters,\nmatching [a-z0-9]([a-z0-9-]*[a-z0-9])?. See info.title for a display name."
         },
         "description": {
           "type": "string",
@@ -2193,9 +2451,25 @@
         "info": {
           "$ref": "#/definitions/v1SchemaInfo",
           "description": "Optional schema metadata: ownership, contact, labels."
+        },
+        "dependentRequired": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1DependentRequiredEntry"
+          },
+          "description": "Cross-field \"B required when A present\" rules. Each entry declares one\ntrigger field whose presence (non-null value) makes a list of dependent\nfield paths required (also non-null). Equivalent to JSON Schema 2020-12\ndependentRequired, scoped to schema-level cross-field requirement.\nLint-checked at ImportSchema time (every path must reference a real\nfield; trigger may not appear in its own dependents). Enforced at every\nconfig write against the post-merge snapshot."
+        },
+        "validations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1ValidationRule"
+          },
+          "description": "Cross-field rule expressions reserved for future Common Expression\nLanguage (CEL) evaluation. Stored on the schema and round-tripped\nthrough ImportSchema/GetSchema; the runtime engine ships separately\n(see issue #76). Reserving the key in v0.1.0 of the schema spec\navoids a breaking meta-schema change later."
         }
       },
-      "description": "Schema represents a configuration schema template.\nSchemas define the allowed fields and their types for tenant configurations.\nEach schema is versioned — updates create new immutable versions."
+      "description": "Schema represents a configuration schema template.\nSchemas define the allowed fields and their types for tenant configurations.\nEach schema is versioned \u2014 updates create new immutable versions."
     },
     "v1SchemaContact": {
       "type": "object",
@@ -2228,7 +2502,7 @@
         },
         "constraints": {
           "$ref": "#/definitions/v1FieldConstraints",
-          "description": "Validation constraints. Optional — when absent, any value of the\ncorrect type is accepted."
+          "description": "Validation constraints. Optional \u2014 when absent, any value of the\ncorrect type is accepted."
         },
         "nullable": {
           "type": "boolean",
@@ -2278,7 +2552,7 @@
         },
         "format": {
           "type": "string",
-          "title": "Semantic format hint within the base type (e.g. \"email\", \"semver\", \"percentage\").\nInformational — not enforced by validation.\nOAS: format"
+          "title": "Semantic format hint within the base type (e.g. \"email\", \"semver\", \"percentage\").\nInformational \u2014 not enforced by validation.\nOAS: format"
         },
         "readOnly": {
           "type": "boolean",
@@ -2300,7 +2574,7 @@
       "properties": {
         "title": {
           "type": "string",
-          "title": "Human-friendly display title for the schema.\nOAS: info.title"
+          "title": "Human-friendly display name (e.g. \"Payment Configuration\").\nUnlike Schema.name (a machine slug), this is for UI and documentation.\nOAS: info.title"
         },
         "author": {
           "type": "string",
@@ -2318,7 +2592,7 @@
           "description": "Key-value labels for filtering and categorization."
         }
       },
-      "title": "SchemaInfo contains optional metadata about a schema's ownership and context.\nOAS: Info Object"
+      "title": "SchemaInfo contains optional metadata about a schema's ownership and context.\nOptional organizational metadata for a schema.\nSchema.description lives on Schema itself (not here) because it's a\nfirst-class field used in every listing, while these are optional extras.\nOAS: Info Object"
     },
     "v1SetFieldResponse": {
       "type": "object",
@@ -2468,6 +2742,77 @@
         }
       },
       "description": "UsageStats represents aggregated read usage statistics for a config field."
+    },
+    "v1ValidationRule": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Optional path prefix scoping the rule to a group of fields. Empty\nstring means the rule applies at schema scope."
+        },
+        "rule": {
+          "type": "string",
+          "description": "The CEL expression source. Lint at ImportSchema in v0.1.0 only checks\nthat the string is non-empty; CEL compilation happens in Phase 2 once\nthe engine ships."
+        },
+        "message": {
+          "type": "string",
+          "description": "Human-readable failure message shown to clients when the rule\nrejects a write. Required."
+        },
+        "severity": {
+          "type": "string",
+          "description": "Optional severity hint. Reserved values: \"error\" (default \u2014 write\nrejected) and \"warning\" (write accepted, surfaced for UI). v0.1.0\nonly validates the value is empty or one of the reserved set; the\nwarning path is not yet enforced."
+        },
+        "reason": {
+          "type": "string",
+          "description": "Optional machine-readable failure code for SDK consumers that want\nto branch on rule outcome without parsing the message text."
+        }
+      },
+      "description": "ValidationRule encodes one cross-field rule expressed in Common\nExpression Language (CEL). Reserved in v0.1.0 of the schema spec \u2014 the\nparser accepts and persists rules, but the engine that compiles and\nevaluates them ships separately (see issue #76 / .agents/context/cel-validation.md).\n\nRules are scoped to a path prefix: an empty path means a schema-wide\nrule; a non-empty path anchors the rule to a group for documentation\nand UI grouping (the binding namespace itself always exposes every\nfield via `self`, regardless of path)."
+    },
+    "v1VerifyChainResponse": {
+      "type": "object",
+      "properties": {
+        "tenantId": {
+          "type": "string",
+          "description": "Tenant ID that was verified (mirrors the request)."
+        },
+        "total": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Total number of entries in the chain."
+        },
+        "ok": {
+          "type": "boolean",
+          "description": "Whether the chain is intact (no breaks found)."
+        },
+        "breaks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "$ref": "#/definitions/v1AuditChainBreak"
+          },
+          "description": "Any breaks found. Empty when ok is true."
+        }
+      }
     }
-  }
+  },
+  "securityDefinitions": {
+    "MetadataAuth": {
+      "type": "apiKey",
+      "in": "header",
+      "name": "x-subject",
+      "description": "Actor identity (required). Also set:\n- x-role: superadmin (default), admin, or user\n- x-tenant-id: required for non-superadmin, comma-separated for multi-tenant access"
+    },
+    "BearerAuth": {
+      "type": "apiKey",
+      "in": "header",
+      "name": "Authorization",
+      "description": "JWT Bearer token (e.g., \"Bearer eyJ...\").\nThe token's tenant_ids claim (array) determines accessible tenants."
+    }
+  },
+  "security": [
+    {
+      "MetadataAuth": []
+    }
+  ]
 }

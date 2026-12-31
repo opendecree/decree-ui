@@ -58,5 +58,6 @@ for the shared philosophy (vanilla principle, minimal deps) and the UI-specific 
 
 - No component library — build from HTML + Tailwind utilities
 - API types generated from `openapi.json` via `openapi-typescript`; committed under `src/api/schema.d.ts`
+- `openapi.json` is a copy of `cmd/server/openapi.json` in decree. After an API change there, copy it from the release tag and run `npm run generate`
 - Semantic HTML + ARIA for accessibility
 - Apache 2.0 license

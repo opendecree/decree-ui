@@ -24,6 +24,26 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/v1/audit/verify": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * VerifyChain walks a tenant's audit chain and reports any tampered entries.
+		 *     An empty tenant_id verifies the global (schema-level) chain.
+		 */
+		get: operations["AuditService_VerifyChain"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/v1/schemas": {
 		parameters: {
 			query?: never;
@@ -113,6 +133,23 @@ export interface paths {
 		 *     Only published versions can be assigned to tenants.
 		 */
 		post: operations["SchemaService_PublishSchema"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/v1/server/info": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/** GetServerInfo returns the server's version, commit hash, and enabled features. */
+		get: operations["ServerService_GetServerInfo"];
+		put?: never;
+		post?: never;
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -271,8 +308,17 @@ export interface paths {
 		};
 		/**
 		 * Subscribe opens a server-streaming connection that pushes ConfigChange events
-		 *     whenever the tenant's configuration is modified. The stream remains open until
-		 *     the client disconnects or the server shuts down.
+		 *     whenever the tenant's configuration is modified.
+		 * @description Stream lifetime:
+		 *       - Client disconnect: stream ends immediately.
+		 *       - Server closes with OK status: the server-side pub/sub backend restarted
+		 *         (e.g. Redis reconnect). Clients MUST reconnect with exponential backoff;
+		 *         an OK close does NOT indicate the subscription is permanently gone.
+		 *       - Server closes with error status: treat as a transient failure and reconnect
+		 *         with backoff.
+		 *
+		 *     Use the configwatcher package for a high-level client that handles reconnection
+		 *     automatically.
 		 */
 		get: operations["ConfigService_Subscribe"];
 		put?: never;
@@ -389,6 +435,27 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/v1/tenants/{tenantId}/versions/{fromVersion}/diff/{toVersion}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		/**
+		 * DiffVersions compares the full resolved config at two versions and returns
+		 *     the fields that differ. Unchanged fields are omitted. Results are sorted by
+		 *     field path for deterministic output.
+		 */
+		get: operations["ConfigService_DiffVersions"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/v1/tenants/{tenantId}/versions/{version}": {
 		parameters: {
 			query?: never;
@@ -427,29 +494,15 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
-	"/v1/version": {
-		parameters: {
-			query?: never;
-			header?: never;
-			path?: never;
-			cookie?: never;
-		};
-		/** GetServerVersion returns the server's build version and commit hash. */
-		get: operations["VersionService_GetServerVersion"];
-		put?: never;
-		post?: never;
-		delete?: never;
-		options?: never;
-		head?: never;
-		patch?: never;
-		trace?: never;
-	};
 }
 export type webhooks = Record<string, never>;
 export interface components {
 	schemas: {
 		ConfigServiceGetFieldsBody: {
-			/** @description Dot-separated field paths to retrieve. */
+			/**
+			 * @description Dot-separated field paths to retrieve. Maximum 1 000 entries (configurable
+			 *     via CONFIG_MAX_LIST_LEN). Exceeds returns InvalidArgument.
+			 */
 			fieldPaths?: string[];
 			/**
 			 * Format: int32
@@ -488,16 +541,29 @@ export interface components {
 			 *     Retrievable via include_description in read requests.
 			 */
 			valueDescription?: string;
+			/**
+			 * @description Idempotency key for safe retries. When set, the server deduplicates
+			 *     writes with the same key within a 24-hour window. Use the SDK's
+			 *     WithIdempotencyKey option to set this field and enable retry.
+			 */
+			idempotencyKey?: string;
 		};
 		ConfigServiceSetFieldsBody: {
 			/**
 			 * @description Field updates to apply. All updates are applied atomically in a single
 			 *     config version. If any update fails validation (checksum, field lock),
-			 *     no changes are committed.
+			 *     no changes are committed. Maximum 1 000 entries (configurable via
+			 *     CONFIG_MAX_LIST_LEN). Exceeds returns InvalidArgument.
 			 */
 			updates?: components["schemas"]["v1FieldUpdate"][];
 			/** @description Version-level description explaining why these changes were made. */
 			description?: string;
+			/**
+			 * @description Idempotency key for safe retries. When set, the server deduplicates
+			 *     writes with the same key within a 24-hour window. Use the SDK's
+			 *     WithIdempotencyKey option to set this field and enable retry.
+			 */
+			idempotencyKey?: string;
 		};
 		SchemaServiceLockFieldBody: {
 			/** @description Dot-separated field path to lock (e.g. "payments.currency"). */
@@ -524,7 +590,11 @@ export interface components {
 			 *     forward unchanged from the latest version.
 			 */
 			fields?: components["schemas"]["v1SchemaField"][];
-			/** @description Dot-separated paths of fields to remove from the new version. */
+			/**
+			 * @description Dot-separated paths of fields to remove from the new version. Maximum
+			 *     1 000 entries (configurable via SCHEMA_MAX_REMOVE_FIELDS). Exceeds
+			 *     returns InvalidArgument.
+			 */
 			removeFields?: string[];
 		};
 		SchemaServiceUpdateTenantBody: {
@@ -547,6 +617,19 @@ export interface components {
 			code?: number;
 			message?: string;
 			details?: components["schemas"]["protobufAny"][];
+		};
+		v1AuditChainBreak: {
+			/** @description ID of the entry where the break was detected. */
+			entryId?: string;
+			/**
+			 * Format: int32
+			 * @description 0-based position in the ordered chain.
+			 */
+			position?: number;
+			/** @description The entry_hash stored in the database. */
+			got?: string;
+			/** @description The entry_hash we recomputed from the entry's fields. */
+			want?: string;
 		};
 		/**
 		 * @description AuditEntry represents a write event recorded in the audit log.
@@ -581,7 +664,44 @@ export interface components {
 			 * @description When the audit entry was created.
 			 */
 			createdAt?: string;
+			/** @description The kind of object affected ("field", "schema", "tenant", or "lock"). */
+			objectKind?: string;
+			/** @description SHA-256 hash of this entry's immutable fields, chained to previous_hash. */
+			entryHash?: string;
+			/** @description entry_hash of the previous entry in this tenant's chain ("" for the first). */
+			previousHash?: string;
+			/**
+			 * Format: uint64
+			 * @description Hash scheme epoch. 0 = legacy (structural fields only).
+			 *     1+ = full payload included in the hash (field_path, old_value, new_value,
+			 *     config_version, metadata). Clients must use the same epoch when
+			 *     recomputing entry_hash for verification.
+			 */
+			chainEpoch?: string;
+			/**
+			 * @description Arbitrary key-value metadata attached to this audit entry.
+			 *     Populated by the server when additional context was recorded (e.g. caller IP,
+			 *     request ID). Empty when no metadata was stored.
+			 */
+			metadata?: {
+				[key: string]: string;
+			};
 		};
+		/**
+		 * @description ChangeType categorizes how a field changed between two config versions.
+		 *
+		 *      - CHANGE_TYPE_UNSPECIFIED: Unspecified change type. Never emitted by the server.
+		 *      - CHANGE_TYPE_ADDED: The field is present in to_version but absent in from_version.
+		 *      - CHANGE_TYPE_REMOVED: The field is present in from_version but absent in to_version.
+		 *      - CHANGE_TYPE_MODIFIED: The field is present in both versions with a different value.
+		 * @default CHANGE_TYPE_UNSPECIFIED
+		 * @enum {string}
+		 */
+		v1ChangeType:
+			| "CHANGE_TYPE_UNSPECIFIED"
+			| "CHANGE_TYPE_ADDED"
+			| "CHANGE_TYPE_REMOVED"
+			| "CHANGE_TYPE_MODIFIED";
 		/** @description Config represents the full resolved configuration for a tenant at a specific version. */
 		v1Config: {
 			/** @description The tenant this config belongs to (UUID). */
@@ -693,6 +813,27 @@ export interface components {
 		};
 		v1DeleteSchemaResponse: Record<string, never>;
 		v1DeleteTenantResponse: Record<string, never>;
+		/**
+		 * @description DependentRequiredEntry encodes one cross-field requirement: when the
+		 *     trigger field has a non-null value, every dependent field path must also
+		 *     have a non-null value. This is the proto wire form of JSON Schema 2020-12
+		 *     dependentRequired, which uses a `map<path, list<path>>` shape — proto
+		 *     maps cannot hold repeated values directly, so we use a repeated list of
+		 *     entries.
+		 */
+		v1DependentRequiredEntry: {
+			/** @description Field path whose presence triggers the requirement. */
+			triggerField?: string;
+			/** @description Field paths that must be present when the trigger has a non-null value. */
+			dependentFields?: string[];
+		};
+		v1DiffVersionsResponse: {
+			/**
+			 * @description The fields that differ between from_version and to_version, sorted by
+			 *     field path. Unchanged fields are omitted.
+			 */
+			diffs?: components["schemas"]["v1FieldDiff"][];
+		};
 		v1ExportConfigResponse: {
 			/**
 			 * Format: byte
@@ -703,7 +844,7 @@ export interface components {
 		v1ExportSchemaResponse: {
 			/**
 			 * Format: byte
-			 * @description YAML-encoded schema (syntax v1). Includes schema name, description,
+			 * @description YAML-encoded schema (spec_version v1). Includes schema name, description,
 			 *     version, and all field definitions with OAS-style constraint naming.
 			 *     Server-generated fields (id, checksum, published, created_at) are excluded.
 			 */
@@ -769,6 +910,22 @@ export interface components {
 			 * @description For string: maximum allowed length.
 			 */
 			maxLength?: number;
+			/**
+			 * @description For url: allowed URI schemes (e.g. "https", "http").
+			 *     If non-empty, schemes not in this list are rejected with InvalidArgument.
+			 *     Defaults to ["http", "https"] when empty.
+			 */
+			allowedSchemes?: string[];
+		};
+		/** @description FieldDiff describes a single field that differs between two config versions. */
+		v1FieldDiff: {
+			/** @description Dot-separated field path (e.g. "payments.fee"). */
+			fieldPath?: string;
+			changeType?: components["schemas"]["v1ChangeType"];
+			/** @description The value at from_version. Empty when change_type is CHANGE_TYPE_ADDED. */
+			oldValue?: string;
+			/** @description The value at to_version. Empty when change_type is CHANGE_TYPE_REMOVED. */
+			newValue?: string;
 		};
 		/** @description FieldExample represents a named example value for a schema field. */
 		v1FieldExample: {
@@ -852,11 +1009,18 @@ export interface components {
 		v1GetSchemaResponse: {
 			schema?: components["schemas"]["v1Schema"];
 		};
-		v1GetServerVersionResponse: {
+		v1GetServerInfoResponse: {
 			/** @description Semantic version string (e.g. "1.2.3" or "dev"). */
 			version?: string;
 			/** @description Git commit hash. */
 			commit?: string;
+			/**
+			 * @description Enabled server features. Keys are feature names, values indicate enabled state.
+			 *     Known features: schema, config, audit, usage_tracking, jwt_auth, http_gateway.
+			 */
+			features?: {
+				[key: string]: boolean;
+			};
 		};
 		v1GetTenantResponse: {
 			tenant?: components["schemas"]["v1Tenant"];
@@ -896,7 +1060,7 @@ export interface components {
 		v1ImportSchemaRequest: {
 			/**
 			 * Format: byte
-			 * @description YAML-encoded schema (syntax v1). Must include `syntax`, `name`, and `fields`.
+			 * @description YAML-encoded schema (spec_version v1). Must include `spec_version`, `name`, and `fields`.
 			 *
 			 *     Import uses full-replace semantics:
 			 *     - If no schema with this name exists: creates a new schema with version 1.
@@ -918,8 +1082,10 @@ export interface components {
 			schema?: components["schemas"]["v1Schema"];
 		};
 		v1ListFieldLocksResponse: {
-			/** @description All active field locks for the tenant. */
+			/** @description Active field locks for the tenant (up to page_size). */
 			locks?: components["schemas"]["v1FieldLock"][];
+			/** @description Token for the next page; empty when no more results. */
+			nextPageToken?: string;
 		};
 		v1ListSchemasResponse: {
 			/** @description Schemas with their latest version. */
@@ -960,8 +1126,9 @@ export interface components {
 			/** @description Server-assigned unique identifier (UUID). */
 			id?: string;
 			/**
-			 * @description Unique name for this schema. Must be a valid slug: lowercase alphanumeric
-			 *     characters and hyphens, 1-63 characters, matching [a-z0-9]([a-z0-9-]*[a-z0-9])?.
+			 * @description Machine identifier for this schema, used in API calls, URLs, and code.
+			 *     Must be a unique slug: lowercase alphanumeric and hyphens, 1-63 characters,
+			 *     matching [a-z0-9]([a-z0-9-]*[a-z0-9])?. See info.title for a display name.
 			 */
 			name?: string;
 			/** @description Human-readable description of the schema's purpose. */
@@ -996,6 +1163,24 @@ export interface components {
 			 */
 			createdAt?: string;
 			info?: components["schemas"]["v1SchemaInfo"];
+			/**
+			 * @description Cross-field "B required when A present" rules. Each entry declares one
+			 *     trigger field whose presence (non-null value) makes a list of dependent
+			 *     field paths required (also non-null). Equivalent to JSON Schema 2020-12
+			 *     dependentRequired, scoped to schema-level cross-field requirement.
+			 *     Lint-checked at ImportSchema time (every path must reference a real
+			 *     field; trigger may not appear in its own dependents). Enforced at every
+			 *     config write against the post-merge snapshot.
+			 */
+			dependentRequired?: components["schemas"]["v1DependentRequiredEntry"][];
+			/**
+			 * @description Cross-field rule expressions reserved for future Common Expression
+			 *     Language (CEL) evaluation. Stored on the schema and round-tripped
+			 *     through ImportSchema/GetSchema; the runtime engine ships separately
+			 *     (see issue #76). Reserving the key in v0.1.0 of the schema spec
+			 *     avoids a breaking meta-schema change later.
+			 */
+			validations?: components["schemas"]["v1ValidationRule"][];
 		};
 		/**
 		 * SchemaContact contains contact information for a schema owner.
@@ -1072,11 +1257,15 @@ export interface components {
 		};
 		/**
 		 * SchemaInfo contains optional metadata about a schema's ownership and context.
+		 *     Optional organizational metadata for a schema.
+		 *     Schema.description lives on Schema itself (not here) because it's a
+		 *     first-class field used in every listing, while these are optional extras.
 		 *     OAS: Info Object
 		 */
 		v1SchemaInfo: {
 			/**
-			 * Human-friendly display title for the schema.
+			 * Human-friendly display name (e.g. "Payment Configuration").
+			 *     Unlike Schema.name (a machine slug), this is for UI and documentation.
 			 *     OAS: info.title
 			 */
 			title?: string;
@@ -1185,6 +1374,60 @@ export interface components {
 			 */
 			lastReadAt?: string;
 		};
+		/**
+		 * @description ValidationRule encodes one cross-field rule expressed in Common
+		 *     Expression Language (CEL). Reserved in v0.1.0 of the schema spec — the
+		 *     parser accepts and persists rules, but the engine that compiles and
+		 *     evaluates them ships separately (see issue #76 / .agents/context/cel-validation.md).
+		 *
+		 *     Rules are scoped to a path prefix: an empty path means a schema-wide
+		 *     rule; a non-empty path anchors the rule to a group for documentation
+		 *     and UI grouping (the binding namespace itself always exposes every
+		 *     field via `self`, regardless of path).
+		 */
+		v1ValidationRule: {
+			/**
+			 * @description Optional path prefix scoping the rule to a group of fields. Empty
+			 *     string means the rule applies at schema scope.
+			 */
+			path?: string;
+			/**
+			 * @description The CEL expression source. Lint at ImportSchema in v0.1.0 only checks
+			 *     that the string is non-empty; CEL compilation happens in Phase 2 once
+			 *     the engine ships.
+			 */
+			rule?: string;
+			/**
+			 * @description Human-readable failure message shown to clients when the rule
+			 *     rejects a write. Required.
+			 */
+			message?: string;
+			/**
+			 * @description Optional severity hint. Reserved values: "error" (default — write
+			 *     rejected) and "warning" (write accepted, surfaced for UI). v0.1.0
+			 *     only validates the value is empty or one of the reserved set; the
+			 *     warning path is not yet enforced.
+			 */
+			severity?: string;
+			/**
+			 * @description Optional machine-readable failure code for SDK consumers that want
+			 *     to branch on rule outcome without parsing the message text.
+			 */
+			reason?: string;
+		};
+		v1VerifyChainResponse: {
+			/** @description Tenant ID that was verified (mirrors the request). */
+			tenantId?: string;
+			/**
+			 * Format: int32
+			 * @description Total number of entries in the chain.
+			 */
+			total?: number;
+			/** @description Whether the chain is intact (no breaks found). */
+			ok?: boolean;
+			/** @description Any breaks found. Empty when ok is true. */
+			breaks?: components["schemas"]["v1AuditChainBreak"][];
+		};
 	};
 	responses: never;
 	parameters: never;
@@ -1225,6 +1468,38 @@ export interface operations {
 				};
 				content: {
 					"application/json": components["schemas"]["v1QueryWriteLogResponse"];
+				};
+			};
+			/** @description An unexpected error response. */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["rpcStatus"];
+				};
+			};
+		};
+	};
+	AuditService_VerifyChain: {
+		parameters: {
+			query?: {
+				/** @description Tenant ID (UUID) whose chain to verify. Empty verifies the global (schema-level) chain. */
+				tenantId?: string;
+			};
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description A successful response. */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["v1VerifyChainResponse"];
 				};
 			};
 			/** @description An unexpected error response. */
@@ -1448,6 +1723,12 @@ export interface operations {
 			query?: {
 				/** @description Schema version to export. If omitted, exports the latest version. */
 				version?: number;
+				/**
+				 * @description Schema-format spec version to emit (e.g. "v1"). When omitted, defaults
+				 *     to the highest version the server supports. The server returns
+				 *     InvalidArgument if the requested version is not registered.
+				 */
+				specVersion?: string;
 			};
 			header?: never;
 			path: {
@@ -1501,6 +1782,35 @@ export interface operations {
 				};
 				content: {
 					"application/json": components["schemas"]["v1PublishSchemaResponse"];
+				};
+			};
+			/** @description An unexpected error response. */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["rpcStatus"];
+				};
+			};
+		};
+	};
+	ServerService_GetServerInfo: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description A successful response. */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["v1GetServerInfoResponse"];
 				};
 			};
 			/** @description An unexpected error response. */
@@ -1728,6 +2038,12 @@ export interface operations {
 			query?: {
 				/** @description Config version to export. If omitted, exports the latest version. */
 				version?: number;
+				/**
+				 * @description Config-format spec version to emit (e.g. "v1"). When omitted, defaults
+				 *     to the highest version the server supports. The server returns
+				 *     InvalidArgument if the requested version is not registered.
+				 */
+				specVersion?: string;
 			};
 			header?: never;
 			path: {
@@ -1951,9 +2267,18 @@ export interface operations {
 			query?: {
 				/**
 				 * @description Field paths to filter on. If empty, receives changes for all fields.
-				 *     Changes to fields not in this list are silently dropped.
+				 *     Changes to fields not in this list are silently dropped. Maximum 1 000
+				 *     entries (configurable via CONFIG_MAX_LIST_LEN). Exceeds returns
+				 *     InvalidArgument.
 				 */
 				fieldPaths?: string[];
+				/**
+				 * @description Resume the stream from this config version (inclusive). When set, the
+				 *     server replays all changes at versions >= start_version before streaming
+				 *     live events. Use snapshot_version + 1 to close the gap between a
+				 *     GetConfig snapshot and the live subscription.
+				 */
+				startVersion?: number;
 			};
 			header?: never;
 			path: {
@@ -1989,7 +2314,12 @@ export interface operations {
 	};
 	SchemaService_ListFieldLocks: {
 		parameters: {
-			query?: never;
+			query?: {
+				/** @description Maximum number of locks to return. Defaults to 50, max 200. */
+				pageSize?: number;
+				/** @description Pagination token from a previous ListFieldLocksResponse. */
+				pageToken?: string;
+			};
 			header?: never;
 			path: {
 				/** @description Tenant ID (UUID). */
@@ -2240,6 +2570,42 @@ export interface operations {
 			};
 		};
 	};
+	ConfigService_DiffVersions: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				/** @description Tenant ID (UUID). */
+				tenantId: string;
+				/** @description The base version to diff from. */
+				fromVersion: number;
+				/** @description The target version to diff to. */
+				toVersion: number;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description A successful response. */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["v1DiffVersionsResponse"];
+				};
+			};
+			/** @description An unexpected error response. */
+			default: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["rpcStatus"];
+				};
+			};
+		};
+	};
 	ConfigService_GetVersion: {
 		parameters: {
 			query?: never;
@@ -2305,35 +2671,6 @@ export interface operations {
 				};
 				content: {
 					"application/json": components["schemas"]["v1RollbackToVersionResponse"];
-				};
-			};
-			/** @description An unexpected error response. */
-			default: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					"application/json": components["schemas"]["rpcStatus"];
-				};
-			};
-		};
-	};
-	VersionService_GetServerVersion: {
-		parameters: {
-			query?: never;
-			header?: never;
-			path?: never;
-			cookie?: never;
-		};
-		requestBody?: never;
-		responses: {
-			/** @description A successful response. */
-			200: {
-				headers: {
-					[name: string]: unknown;
-				};
-				content: {
-					"application/json": components["schemas"]["v1GetServerVersionResponse"];
 				};
 			};
 			/** @description An unexpected error response. */
