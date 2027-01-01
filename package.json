@@ -39,7 +39,7 @@
 		"@types/react-dom": "^19.3.0",
 		"@vitejs/plugin-react": "^6.4.0",
 		"@vitest/coverage-v8": "^4.1.12",
-		"jsdom": "^30.0.1",
+		"jsdom": "^31.3.0",
 		"openapi-typescript": "^7.13.0",
 		"swagger2openapi": "^7.0.8",
 		"tailwindcss": "^4.2.2",
